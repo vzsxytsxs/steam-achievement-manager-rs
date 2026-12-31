@@ -1,0 +1,444 @@
+import { ListView, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, AppButton, Tab, CheckMark, Picture, Modal, StateMessage } from "theme.slint";
+
+export struct AchRow {
+    index: int,
+    name: string,
+    desc: string,
+    state: string,
+    on: bool,
+    changed: bool,
+    protected: bool,
+    tint: color,
+    initial: string,
+    icon: image,
+    ready: bool,
+}
+
+export struct StatRow {
+    name: string,
+    note: string,
+    text: string,
+    error: string,
+    changed: bool,
+    protected: bool,
+}
+
+export enum Ask { none, save, discard-close, discard-reload, reset }
+
+component AchItem inherits Rectangle {
+    in property <AchRow> item;
+    in property <bool> enabled;
+    property <int> index: item.index;
+    callback toggle;
+    callback need-icon(int);
+    init => { root.need-icon(root.index); }
+    changed index => { root.need-icon(root.index); }
+    accessible-role: checkbox;
+    accessible-label: item.name + ". " + item.desc + " " + item.state;
+    accessible-checkable: true;
+    accessible-checked: item.on;
+    accessible-enabled: enabled && !item.protected;
+    accessible-action-default => { if root.enabled && !root.item.protected { root.toggle(); } }
+    height: 64px;
+    background: item.changed ? Theme.gold-bg : touch.has-hover ? #1f2425 : transparent;
+    border-width: scope.has-focus ? 2px : 0;
+    border-color: Theme.gold;
+    scope := FocusScope {
+        enabled: root.enabled && !root.item.protected;
+        key-pressed(event) => {
+            if !root.enabled || root.item.protected { return reject; }
+            if event.text == " " {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled && !root.item.protected;
+        mouse-cursor: pointer;
+        clicked => { root.toggle(); }
+    }
+    Rectangle { y: 0; height: 1px; background: #262b2c; }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            CheckMark { checked: root.item.on; enabled: !root.item.protected; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Picture {
+                width: 44px;
+                height: 44px;
+                source: root.item.icon;
+                ready: root.item.ready;
+                placeholder: root.item.initial;
+                tint: root.item.tint;
+                muted: !root.item.on;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.item.name; color: Theme.text; overflow: elide; }
+            if root.item.desc != "": Text { text: root.item.desc; color: Theme.dim; font-size: 13px; overflow: elide; }
+        }
+        Text {
+            text: root.item.state;
+            color: root.item.changed ? Theme.gold : Theme.dim;
+            font-weight: root.item.changed ? 600 : 400;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+component StatItem inherits Rectangle {
+    in property <StatRow> item;
+    in property <bool> enabled;
+    property <string> value: item.text;
+    callback edited(string);
+    changed value => { if edit.text != root.value { edit.text = root.value; } }
+    height: 64px;
+    background: item.error == "" && item.changed ? Theme.gold-bg : transparent;
+    Rectangle { y: 0; height: 1px; background: #262b2c; }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.item.name; color: Theme.text; overflow: elide; }
+            Text {
+                text: root.item.error != "" ? root.item.error : root.item.note;
+                color: root.item.error != "" ? Theme.red : Theme.dim;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            edit := LineEdit {
+                width: 150px;
+                height: 34px;
+                text: root.item.text;
+                horizontal-alignment: right;
+                enabled: root.enabled && !root.item.protected;
+                accessible-label: root.item.name;
+                edited(text) => { root.edited(text); }
+            }
+        }
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback clicked;
+    height: 32px;
+    accessible-role: radio-button;
+    accessible-label: text;
+    accessible-checked: checked;
+    accessible-action-default => { root.clicked(); }
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout { alignment: center; CheckMark { round: true; checked: root.checked; } }
+        Text {
+            text: root.text;
+            color: scope.has-focus ? Theme.gold : Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component GameWindow inherits Window {
+    title: name + " - Conquistas";
+    icon: @image-url("icon.svg");
+    background: Theme.window;
+    default-font-family: "Segoe UI";
+    default-font-size: 14px;
+    preferred-width: 980px;
+    preferred-height: 660px;
+    min-width: 760px;
+    min-height: 440px;
+
+    in property <string> name;
+    in property <string> progress;
+    in property <[AchRow]> achievements;
+    in property <[StatRow]> stats;
+    in property <[string]> summary;
+    in property <string> message;
+    in property <bool> can-retry;
+    in property <bool> busy: true;
+    in property <int> pending;
+    in property <bool> invalid;
+    in property <string> notice;
+    in-out property <Ask> ask;
+    in-out property <int> tab;
+    in-out property <int> filter;
+    out property <string> query <=> search.text;
+    property <bool> menu;
+    property <bool> reset-all;
+    property <bool> free: !busy && ask == Ask.none && message == "";
+
+    callback refilter;
+    callback toggle(int);
+    callback bulk(int);
+    callback need-icon(int);
+    callback stat-edited(int, string);
+    callback discard;
+    callback request-save;
+    callback request-reload;
+    callback save;
+    callback reload;
+    callback reset(bool);
+    callback leave;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 20px;
+            padding-bottom: 12px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text { text: root.name; font-size: 22px; font-weight: 600; color: Theme.text; overflow: elide; }
+                Text { text: root.progress; color: Theme.dim; font-size: 13px; }
+            }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 10px;
+                    AppButton { text: "Atualizar"; enabled: root.free; clicked => { root.request-reload(); } }
+                    AppButton {
+                        text: "•••";
+                        label: "Mais ações";
+                        enabled: root.free;
+                        clicked => { root.menu = !root.menu; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 20px;
+            spacing: 16px;
+            alignment: start;
+            Tab { text: "Conquistas"; selected: root.tab == 0; enabled: root.free; clicked => { root.tab = 0; } }
+            Tab { text: "Estatísticas"; selected: root.tab == 1; enabled: root.free; clicked => { root.tab = 1; } }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            visible: root.tab == 0;
+            height: root.tab == 0 ? 62px : 0px;
+            padding: root.tab == 0 ? 14px : 0px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 10px;
+            search := LineEdit {
+                placeholder-text: "Buscar conquista";
+                accessible-label: "Buscar conquista";
+                enabled: root.free && root.tab == 0;
+                horizontal-stretch: 1;
+                edited => { root.refilter(); }
+            }
+            HorizontalLayout {
+                spacing: 2px;
+                for text[i] in ["Todas", "Bloqueadas", "Desbloqueadas"]: AppButton {
+                    text: text;
+                    selected: root.filter == i;
+                    enabled: root.free && root.tab == 0;
+                    clicked => { root.filter = i; root.refilter(); }
+                }
+            }
+            AppButton { text: "Marcar visíveis"; enabled: root.free && root.tab == 0; clicked => { root.bulk(0); } }
+            AppButton { text: "Desmarcar visíveis"; enabled: root.free && root.tab == 0; clicked => { root.bulk(1); } }
+        }
+        if root.tab == 1: HorizontalLayout {
+            padding: 14px;
+            padding-left: 20px;
+            Text {
+                text: "Alterar estatísticas pode afetar o progresso do jogo e nem sempre dá para desfazer.";
+                color: Theme.dim;
+                wrap: word-wrap;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if root.message == "" && root.tab == 0 && root.achievements.length > 0: ListView {
+                for row in root.achievements: AchItem {
+                    item: row;
+                    enabled: root.free;
+                    toggle => { root.toggle(row.index); }
+                    need-icon(index) => { root.need-icon(index); }
+                }
+            }
+            if root.message == "" && root.tab == 1 && root.stats.length > 0: ListView {
+                for row[i] in root.stats: StatItem {
+                    item: row;
+                    enabled: root.free;
+                    edited(text) => { root.stat-edited(i, text); }
+                }
+            }
+            if root.message == "" && root.tab == 0 && root.achievements.length == 0: StateMessage {
+                text: root.progress == "" ? "Este jogo não tem conquistas." : "Nenhuma conquista com esse filtro.";
+            }
+            if root.message == "" && root.tab == 1 && root.stats.length == 0: StateMessage {
+                text: "Este jogo não tem estatísticas.";
+            }
+            if root.message != "": StateMessage {
+                text: root.message;
+                can-retry: root.can-retry;
+                retry => { root.reload(); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        Rectangle {
+            background: Theme.bar;
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 10px;
+                Text {
+                    text: root.invalid ? "Corrija o campo destacado em Estatísticas."
+                        : root.notice != "" ? root.notice
+                        : root.pending == 0 ? "Nenhuma alteração pendente"
+                        : root.pending == 1 ? "1 alteração pendente" : root.pending + " alterações pendentes";
+                    color: root.invalid ? Theme.red : root.pending > 0 ? Theme.gold : Theme.dim;
+                    font-weight: root.pending > 0 ? 600 : 400;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-role: text;
+                }
+                AppButton {
+                    text: "Descartar";
+                    enabled: root.free && (root.pending > 0 || root.invalid);
+                    clicked => { root.discard(); }
+                }
+                AppButton {
+                    text: "Salvar na Steam";
+                    primary: true;
+                    enabled: root.free && root.pending > 0 && !root.invalid;
+                    clicked => { root.request-save(); }
+                }
+            }
+        }
+    }
+
+    if root.menu && root.free: TouchArea {
+        width: root.width;
+        height: root.height;
+        clicked => { root.menu = false; }
+        FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.menu = false;
+                    return accept;
+                }
+                reject
+            }
+            Rectangle {
+                x: root.width - self.width - 20px;
+                y: 66px;
+                width: 230px;
+                height: items.preferred-height;
+                background: Theme.raise;
+                border-width: 1px;
+                border-color: #485051;
+                border-radius: 6px;
+                items := VerticalLayout {
+                    padding: 5px;
+                    spacing: 4px;
+                    if root.tab == 0: AppButton {
+                        text: "Inverter as visíveis";
+                        init => { self.take-focus(); }
+                        clicked => { root.menu = false; root.bulk(2); }
+                    }
+                    AppButton {
+                        text: "Zerar progresso...";
+                        danger: true;
+                        init => { if root.tab == 1 { self.take-focus(); } }
+                        clicked => {
+                            root.menu = false;
+                            root.reset-all = false;
+                            root.ask = Ask.reset;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.ask == Ask.save: Modal {
+        width: root.width;
+        height: root.height;
+        heading: "Salvar estas alterações na Steam?";
+        confirm-text: "Salvar na Steam";
+        confirm => { root.ask = Ask.none; root.save(); }
+        cancel => { root.ask = Ask.none; }
+        ListView {
+            height: min(220px, root.summary.length * 26px);
+            for line in root.summary: Text {
+                height: 26px;
+                text: "•  " + line;
+                color: Theme.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        Text { text: "Elas valem para a sua conta assim que forem salvas."; color: Theme.dim; wrap: word-wrap; }
+    }
+    if root.ask == Ask.discard-close || root.ask == Ask.discard-reload: Modal {
+        width: root.width;
+        height: root.height;
+        heading: "Descartar alterações?";
+        confirm-text: "Descartar";
+        danger: true;
+        confirm => {
+            if root.ask == Ask.discard-close {
+                root.leave();
+            } else {
+                root.ask = Ask.none;
+                root.discard();
+                root.reload();
+            }
+        }
+        cancel => { root.ask = Ask.none; }
+        Text { text: "Você tem alterações que ainda não foram salvas na Steam."; color: Theme.dim; wrap: word-wrap; }
+    }
+    if root.ask == Ask.reset: Modal {
+        width: root.width;
+        height: root.height;
+        heading: "Zerar progresso?";
+        confirm-text: "Zerar";
+        danger: true;
+        confirm => { root.ask = Ask.none; root.reset(root.reset-all); }
+        cancel => { root.ask = Ask.none; }
+        Text {
+            text: "Isso acontece na hora e não pode ser desfeito. Alterações pendentes serão descartadas.";
+            color: Theme.dim;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            Choice { text: "Só as estatísticas"; checked: !root.reset-all; clicked => { root.reset-all = false; } }
+            Choice { text: "Estatísticas e conquistas"; checked: root.reset-all; clicked => { root.reset-all = true; } }
+        }
+    }
+}

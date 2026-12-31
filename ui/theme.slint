@@ -1,0 +1,239 @@
+export global Theme {
+    out property <color> window: #191d1e;
+    out property <color> bar: #141718;
+    out property <color> raise: #232829;
+    out property <color> line: #323839;
+    out property <color> text: #eceeea;
+    out property <color> dim: #a3aba8;
+    out property <color> gold: #edb84c;
+    out property <color> gold-bg: #352c18;
+    out property <color> red: #f08a78;
+}
+
+export component AppButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> selected;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    height: 34px;
+    min-width: content.min-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 5px;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? (primary ? Theme.text : Theme.gold) : primary ? Theme.gold : Theme.line;
+    background: primary ? (touch.has-hover ? #f7c968 : Theme.gold)
+        : selected ? #424a4b : touch.has-hover && enabled ? #2d3334 : Theme.raise;
+    opacity: enabled ? 1 : 0.45;
+
+    public function take-focus() { scope.focus(); }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if !root.enabled { return reject; }
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    content := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            color: root.primary ? #1d1707 : root.danger ? Theme.red : Theme.text;
+            font-weight: root.primary ? 600 : 400;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback clicked;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: selected;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    height: 38px;
+    width: label.preferred-width + 8px;
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if !root.enabled { return reject; }
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    label := Text {
+        text: root.text;
+        color: root.selected || scope.has-focus ? Theme.text : Theme.dim;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.selected || scope.has-focus ? Theme.gold : transparent;
+    }
+}
+
+// Marca visual; o clique e o teclado ficam com quem a contém.
+export component CheckMark inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> round;
+    width: 18px;
+    height: 18px;
+    border-radius: round ? 9px : 3px;
+    border-width: 1px;
+    border-color: checked ? Theme.gold : #7b8583;
+    background: checked ? Theme.gold : transparent;
+    opacity: enabled ? 1 : 0.45;
+    if root.checked: Path {
+        width: 10px;
+        height: 8px;
+        viewbox-width: 10;
+        viewbox-height: 8;
+        stroke: #1d1707;
+        stroke-width: 2px;
+        commands: "M 1 4 L 4 7 L 9 1";
+    }
+}
+
+// Bloco colorido com texto enquanto não há imagem.
+export component Picture inherits Rectangle {
+    in property <image> source;
+    in property <bool> ready;
+    in property <string> placeholder;
+    in property <color> tint;
+    in property <bool> muted;
+    in property <length> placeholder-size: 16px;
+    border-radius: 5px;
+    clip: true;
+    background: ready ? transparent : muted ? #2e3435 : tint;
+    if !root.ready: Text {
+        width: parent.width - 12px;
+        text: root.placeholder;
+        color: root.muted ? Theme.dim : Theme.text;
+        font-size: root.placeholder-size;
+        font-weight: 700;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.ready: Image {
+        source: root.source;
+        width: 100%;
+        height: 100%;
+        image-fit: cover;
+    }
+}
+
+export component Modal inherits Rectangle {
+    in property <string> heading;
+    in property <string> confirm-text;
+    in property <bool> danger;
+    in property <bool> cancelable: true;
+    callback confirm;
+    callback cancel;
+    background: #000000aa;
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            width: min(480px, root.width - 32px);
+            height: min(body.preferred-height, root.height - 32px);
+            background: Theme.window;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #485051;
+            accessible-role: groupbox;
+            accessible-label: root.heading;
+            TouchArea { }
+            body := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+                Text {
+                    text: root.heading;
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                @children
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 10px;
+                    if root.cancelable: cancel-button := AppButton {
+                        text: "Cancelar";
+                        init => { self.take-focus(); }
+                        clicked => { root.cancel(); }
+                    }
+                    AppButton {
+                        text: root.confirm-text;
+                        primary: !root.danger;
+                        danger: root.danger;
+                        init => { if !root.cancelable { self.take-focus(); } }
+                        clicked => { root.confirm(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component StateMessage inherits VerticalLayout {
+    in property <string> text;
+    in property <bool> can-retry;
+    callback retry;
+    alignment: center;
+    spacing: 14px;
+    Text {
+        text: root.text;
+        color: Theme.dim;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.can-retry: HorizontalLayout {
+        alignment: center;
+        AppButton {
+            text: "Tentar de novo";
+            clicked => { root.retry(); }
+        }
+    }
+}

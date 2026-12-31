@@ -1,0 +1,217 @@
+import { ListView, LineEdit, ComboBox, AboutSlint } from "std-widgets.slint";
+import { Theme, AppButton, Picture, Modal, StateMessage } from "theme.slint";
+
+export struct GameCard {
+    id: int,
+    name: string,
+    tint: color,
+    cover: image,
+    ready: bool,
+}
+
+export struct GameRow {
+    cards: [GameCard],
+}
+
+component Card inherits Rectangle {
+    in property <GameCard> game;
+    in property <bool> enabled;
+    property <int> id: game.id;
+    callback open(int);
+    callback need-cover(int);
+    accessible-role: button;
+    accessible-label: game.name;
+    accessible-action-default => { if root.enabled { root.open(root.id); } }
+    init => { root.need-cover(root.id); }
+    changed id => { root.need-cover(root.id); }
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if !root.enabled { return reject; }
+            if event.text == " " || event.text == Key.Return {
+                root.open(root.id);
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.open(root.id); }
+    }
+    picture := Picture {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: self.width * 87 / 231;
+        source: root.game.cover;
+        ready: root.game.ready;
+        placeholder: root.game.name;
+        tint: root.game.tint;
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: picture.width;
+        height: picture.height;
+        border-radius: 5px;
+        border-width: touch.has-hover || scope.has-focus ? 2px : 0;
+        border-color: Theme.gold;
+    }
+    Text {
+        x: 0;
+        y: picture.height + 6px;
+        width: parent.width;
+        text: root.game.name;
+        color: Theme.text;
+        overflow: elide;
+    }
+}
+
+export component GamesWindow inherits Window {
+    title: "Steam Achievement Manager (versão modificada)";
+    icon: @image-url("icon.svg");
+    background: Theme.window;
+    default-font-family: "Segoe UI";
+    default-font-size: 14px;
+    preferred-width: 980px;
+    preferred-height: 620px;
+    min-width: 520px;
+    min-height: 400px;
+
+    in property <[GameRow]> rows;
+    in property <string> message;
+    in property <bool> can-retry;
+    in property <int> open-id;
+    in property <string> status;
+    in property <bool> loading: true;
+    in-out property <string> notice;
+    out property <string> query <=> search.text;
+    out property <int> kind <=> kinds.current-index;
+    out property <int> columns: max(1, floor((root.width - 24px) / 221px));
+    property <bool> about;
+    property <bool> modal: about || notice != "";
+    property <length> card-width: (root.width - 56px - (columns - 1) * 16px) / columns;
+
+    callback filter-changed;
+    callback reload;
+    callback open(int);
+    callback need-cover(int);
+    changed columns => { root.filter-changed(); }
+
+    VerticalLayout {
+        VerticalLayout {
+            padding: 20px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Seus jogos";
+                    font-size: 22px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                AppButton {
+                    text: "Sobre";
+                    enabled: !root.modal;
+                    clicked => { root.about = true; }
+                }
+                AppButton {
+                    text: "Atualizar lista";
+                    enabled: !root.modal && !root.loading;
+                    clicked => { root.reload(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                search := LineEdit {
+                    placeholder-text: "Buscar por nome ou ID";
+                    accessible-label: "Buscar jogo por nome ou ID";
+                    enabled: !root.modal;
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    edited => { root.filter-changed(); }
+                }
+                kinds := ComboBox {
+                    model: ["Todos os tipos", "Jogo", "Demo", "Mod", "Outros"];
+                    accessible-label: "Tipo";
+                    enabled: !root.modal;
+                    width: 170px;
+                    height: 34px;
+                    selected => { root.filter-changed(); }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            if root.message == "": ListView {
+                for row in root.rows: Rectangle {
+                    height: root.card-width * 87 / 231 + 46px;
+                    for card[i] in row.cards: Card {
+                        x: 20px + i * (root.card-width + 16px);
+                        y: 4px;
+                        width: root.card-width;
+                        height: parent.height - 16px;
+                        game: card;
+                        enabled: !root.modal;
+                        open(id) => { root.open(id); }
+                        need-cover(id) => { root.need-cover(id); }
+                    }
+                }
+            }
+            if root.message != "": VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                alignment: center;
+                StateMessage {
+                    text: root.message;
+                    can-retry: root.can-retry;
+                    retry => { root.reload(); }
+                }
+                if root.open-id != 0: HorizontalLayout {
+                    alignment: center;
+                    AppButton {
+                        text: "Abrir pelo ID " + root.open-id;
+                        primary: true;
+                        enabled: !root.modal;
+                        clicked => { root.open(root.open-id); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            padding: 9px;
+            padding-left: 20px;
+            Text { text: root.status; color: Theme.dim; font-size: 13px; }
+        }
+    }
+    if root.about: Modal {
+        width: root.width;
+        height: root.height;
+        heading: "Sobre";
+        confirm-text: "Fechar";
+        cancelable: false;
+        confirm => { root.about = false; }
+        cancel => { root.about = false; }
+        Text {
+            text: "Versão modificada do Steam Achievement Manager, de Rick (gibbed).\ngithub.com/gibbed/SteamAchievementManager\n\nLicença zlib, sem garantia. Este programa não tem relação com a Valve.";
+            color: Theme.dim;
+            wrap: word-wrap;
+        }
+        AboutSlint { height: 110px; }
+    }
+    if root.notice != "": Modal {
+        width: root.width;
+        height: root.height;
+        heading: root.notice;
+        confirm-text: "Fechar";
+        cancelable: false;
+        confirm => { root.notice = ""; }
+        cancel => { root.notice = ""; }
+    }
+}
